@@ -44,7 +44,22 @@ class AWSBedrockAgentCoreGatewayTargetNodeProperties(CartographyNodeProperties):
     )
     tool_names: PropertyRef = PropertyRef(
         "tool_names",
-        description="Names of the tools a Lambda target declares inline.",
+        description="Names of the tools a target declares inline.",
+    )
+    read_tools: PropertyRef = PropertyRef(
+        "read_tools",
+        description=(
+            "Tools that only read, for a target made from an inline OpenAPI or "
+            "Smithy definition."
+        ),
+    )
+    write_tools: PropertyRef = PropertyRef(
+        "write_tools",
+        description=(
+            "Tools that can change data, for a target made from an inline OpenAPI "
+            "or Smithy definition. Empty for a Lambda or MCP server target, whose "
+            "tools AWS does not classify."
+        ),
     )
     credential_provider_types: PropertyRef = PropertyRef(
         "credential_provider_types",

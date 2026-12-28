@@ -139,10 +139,30 @@ class AWSBedrockAgentCoreRuntimeToGatewayRel(CartographyRelSchema):
 
 
 @dataclass(frozen=True)
+class AWSBedrockAgentCoreRuntimeToRuntimeRelProperties(CartographyRelProperties):
+    lastupdated: PropertyRef = PropertyRef("lastupdated", set_in_kwargs=True)
+
+
+@dataclass(frozen=True)
+class AWSBedrockAgentCoreRuntimeToRuntimeRel(CartographyRelSchema):
+    """The runtime's environment names another runtime, such as an MCP server."""
+
+    target_node_label: str = "AWSBedrockAgentCoreRuntime"
+    target_node_matcher: TargetNodeMatcher = make_target_node_matcher(
+        {"id": PropertyRef("called_runtime_arns", one_to_many=True)},
+    )
+    direction: LinkDirection = LinkDirection.OUTWARD
+    rel_label: str = "USES_RUNTIME"
+    properties: AWSBedrockAgentCoreRuntimeToRuntimeRelProperties = (
+        AWSBedrockAgentCoreRuntimeToRuntimeRelProperties()
+    )
+
+
+@dataclass(frozen=True)
 class AWSBedrockAgentCoreRuntimeSchema(CartographyNodeSchema):
     """
     An agent or MCP server hosted on Amazon Bedrock [AgentCore Runtime](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agents-tools-runtime.html).
-    Its environment variables are read to find the gateways it calls and are
+    Its environment variables are read to find the gateways and runtimes it calls and are
     never stored.
     """
 
@@ -157,5 +177,6 @@ class AWSBedrockAgentCoreRuntimeSchema(CartographyNodeSchema):
         [
             AWSBedrockAgentCoreRuntimeToAWSRoleRel(),
             AWSBedrockAgentCoreRuntimeToGatewayRel(),
+            AWSBedrockAgentCoreRuntimeToRuntimeRel(),
         ],
     )

@@ -15,6 +15,19 @@ LAMBDA_ARN = f"arn:aws:lambda:{REGION}:{ACCOUNT_ID}:function:bookings"
 
 CREATED = datetime(2026, 11, 1, tzinfo=timezone.utc)
 
+# An inline OpenAPI definition arrives as text, JSON or YAML.
+ORDERS_API = """
+openapi: 3.0.3
+info: {title: Orders, version: "1"}
+paths:
+  /orders:
+    parameters: []
+    get: {operationId: listOrders}
+    post: {operationId: createOrder}
+  /orders/{id}:
+    delete: {}
+"""
+
 # get_gateway, each with its get_gateway_target responses.
 GATEWAYS = [
     {
@@ -90,6 +103,15 @@ GATEWAYS = [
                     }
                 },
             },
+            {
+                "gatewayArn": GATEWAY_ARN,
+                "targetId": "TARGETOAPI",
+                "name": "orders",
+                "status": "READY",
+                "targetConfiguration": {
+                    "mcp": {"openApiSchema": {"inlinePayload": ORDERS_API}}
+                },
+            },
         ],
     },
 ]
@@ -112,6 +134,7 @@ RUNTIMES = [
         },
         "environmentVariables": {
             "GATEWAY_URL": f"https://{GATEWAY_ID}.gateway.bedrock-agentcore.{REGION}.amazonaws.com/mcp",
+            "PRICING_MCP": MCP_RUNTIME_ARN,
             "CLIENT_SECRET": "SECRET-VALUE",
         },
         "createdAt": CREATED,

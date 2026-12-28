@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
+from cartography.intel.aws import permission_relationships
 from cartography.intel.aws.bedrock import agentcore
 from tests.data.aws.bedrock.agentcore import ACCOUNT_ID
 from tests.data.aws.bedrock.agentcore import AGENT_ROLE_ARN
@@ -61,6 +62,7 @@ def test_sync_agentcore(mock_gateways, mock_runtimes, neo4j_session):
         ("bookings", "lambda"),
         ("pricing", "mcp_server"),
         ("weather", "mcp_server"),
+        ("orders", "openapi"),
     }
     assert check_nodes(
         neo4j_session, runtime, ["name", "server_protocol", "authorizer_type"]
@@ -80,6 +82,7 @@ def test_sync_agentcore(mock_gateways, mock_runtimes, neo4j_session):
         (GATEWAY_ARN, "bookings"),
         (GATEWAY_ARN, "pricing"),
         (GATEWAY_ARN, "weather"),
+        (GATEWAY_ARN, "orders"),
     }
     assert rels(target, "INVOKES", "AWSLambda", src_key="name") == {
         ("bookings", LAMBDA_ARN),
@@ -88,10 +91,46 @@ def test_sync_agentcore(mock_gateways, mock_runtimes, neo4j_session):
         ("pricing", MCP_RUNTIME_ARN),
     }
     assert rels(runtime, "USES_GATEWAY", gateway) == {(AGENT_RUNTIME_ARN, GATEWAY_ARN)}
+    assert rels(runtime, "USES_RUNTIME", runtime) == {
+        (AGENT_RUNTIME_ARN, MCP_RUNTIME_ARN),
+    }
     assert rels(runtime, "HAS_ROLE", "AWSRole") == {
         (AGENT_RUNTIME_ARN, AGENT_ROLE_ARN),
         (MCP_RUNTIME_ARN, AGENT_ROLE_ARN),
     }
+
+    # The agent's role may call the gateway; the gateway's own role may not.
+    neo4j_session.run(
+        "MATCH (a:AWSAccount{id: $acct}), (agent:AWSRole{arn: $agent}), "
+        "(other:AWSRole{arn: $other}) SET agent:AWSPrincipal, other:AWSPrincipal "
+        "MERGE (a)-[:RESOURCE]->(agent) MERGE (a)-[:RESOURCE]->(other) "
+        "MERGE (agent)-[:POLICY]->(p:AWSPolicy{id: 'p1'}) "
+        "MERGE (p)-[:STATEMENT]->(s:AWSPolicyStatement{id: 's1'}) "
+        "SET s.effect = 'Allow', s.action = ['bedrock-agentcore:InvokeGateway'], "
+        "s.resource = [$gateway] "
+        "MERGE (other)-[:POLICY]->(q:AWSPolicy{id: 'p2'}) "
+        "MERGE (q)-[:STATEMENT]->(t:AWSPolicyStatement{id: 's2'}) "
+        "SET t.effect = 'Allow', t.action = ['bedrock-agentcore:Get*'], "
+        "t.resource = ['*']",
+        acct=ACCOUNT_ID,
+        agent=AGENT_ROLE_ARN,
+        other=GATEWAY_ROLE_ARN,
+        gateway=GATEWAY_ARN,
+    )
+    permission_relationships.sync(
+        neo4j_session,
+        MagicMock(),
+        [REGION],
+        ACCOUNT_ID,
+        UPDATE_TAG,
+        {
+            "permission_relationships_file": "cartography/data/permission_relationships.yaml"
+        },
+    )
+    assert rels("AWSRole", "CAN_INVOKE", gateway, src_key="arn") == {
+        (AGENT_ROLE_ARN, GATEWAY_ARN),
+    }
+    assert rels("AWSRole", "CAN_INVOKE", runtime, src_key="arn") == set()
 
     # Environment values and URL keys are not in the graph.
     stored = neo4j_session.run("MATCH (n) RETURN properties(n) AS p").value("p")

@@ -181,20 +181,21 @@ MOCK_PROJECT_CONNECTIONS = [
 SUPPORT_AGENT_ID = f"{AGENTS_PROJECT_ID}/agents/support-agent"
 TRIAGE_AGENT_ID = f"{AGENTS_PROJECT_ID}/agents/triage-agent"
 
-# Data-plane payloads (azure-ai-projects, camelCase wire format).
+# Data-plane payloads (azure-ai-projects). The first agent has the snake_case
+# wire format of the 2.x SDK, the second the camelCase one of earlier releases.
 MOCK_AGENTS = [
     {
         "object": "agent",
         "id": "agt_11111111",
         "name": "support-agent",
         "state": "enabled",
-        "instanceIdentity": {"principalId": "sp-203", "status": "Enabled"},
+        "instance_identity": {"principal_id": "sp-203", "client_id": "cl-203"},
         "versions": {
             "latest": {
                 "id": "agtver_11111111",
                 "name": "support-agent",
                 "version": "3",
-                "createdAt": "2026-08-01T10:00:00Z",
+                "created_at": "2026-08-01T10:00:00Z",
                 "description": "Answers customer support tickets",
                 "definition": {
                     "kind": "prompt",
@@ -202,7 +203,32 @@ MOCK_AGENTS = [
                     "instructions": "Help customers with their tickets.",
                     "tools": [
                         {"type": "file_search"},
-                        {"type": "mcp", "server_label": "crm"},
+                        {
+                            "type": "mcp",
+                            "server_label": "crm",
+                            "server_url": "https://user:hunter2@crm.example.com/mcp?code=SECRET-KEY",
+                            "authorization": "SECRET-TOKEN",
+                            "headers": {"x-api-key": "SECRET-HEADER"},
+                            "allowed_tools": ["find_ticket", "close_ticket"],
+                            "require_approval": "never",
+                            # Name only: resolves to the project's connection.
+                            "project_connection_id": "crm-api",
+                        },
+                        {
+                            "type": "azure_ai_search",
+                            "azure_ai_search": {
+                                "indexes": [
+                                    {
+                                        # Full ARM id, cased differently from
+                                        # what the management API returns.
+                                        "project_connection_id": SEARCH_CONNECTION_ID.replace(
+                                            "resourceGroups", "resourcegroups"
+                                        ),
+                                        "index_name": "tickets",
+                                    }
+                                ]
+                            },
+                        },
                     ],
                 },
             },

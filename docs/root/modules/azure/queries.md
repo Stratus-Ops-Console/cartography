@@ -88,3 +88,13 @@ RETURN agent.name, agent.model, agent.tool_types,
        collect(DISTINCT role.role_name) AS assumed_roles,
        collect(DISTINCT conn.name) AS reachable_connections
 ```
+
+## Which Tool Servers Does Each AI Foundry Agent Call?
+
+```cypher
+MATCH (agent:AzureAIFoundryAgent)-[:HAS_TOOL]->(tool:AzureAIFoundryAgentTool)
+WHERE tool.server_url IS NOT NULL OR tool.connector_id IS NOT NULL
+OPTIONAL MATCH (tool)-[:USES_CONNECTION]->(conn:AzureAIFoundryConnection)
+RETURN agent.name, tool.name, coalesce(tool.server_url, tool.connector_id) AS server,
+       tool.allowed_tools, tool.require_approval, conn.name, conn.auth_type
+```

@@ -117,7 +117,6 @@ def test_transform_roles_keeps_rules_with_api_field_names():
     ]
 
 
-
 def _sa(name: str, annotations: dict[str, str] | None) -> V1ServiceAccount:
     return V1ServiceAccount(
         metadata=V1ObjectMeta(

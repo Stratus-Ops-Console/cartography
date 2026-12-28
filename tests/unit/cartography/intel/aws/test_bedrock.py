@@ -80,10 +80,12 @@ def test_sync_filters_regions_per_bedrock_resource(mocker, agent_regions):
     boto3_session.get_available_regions.side_effect = lambda service, **_: {
         "bedrock": ["us-west-1", "ap-southeast-4", "us-west-2"],
         "bedrock-agent": agent_regions,
+        "bedrock-agentcore-control": ["us-west-2"],
     }[service]
     sync_mocks = {
         module: mocker.patch.object(module, "sync")
         for module in (
+            bedrock.agentcore,
             bedrock.agents,
             bedrock.custom_models,
             bedrock.foundation_models,
@@ -124,6 +126,14 @@ def test_sync_filters_regions_per_bedrock_resource(mocker, agent_regions):
             common_job_parameters,
         )
     sync_mocks[bedrock.knowledge_bases].assert_called_once_with(
+        neo4j_session,
+        boto3_session,
+        ["us-west-2"],
+        "123456789012",
+        123,
+        common_job_parameters,
+    )
+    sync_mocks[bedrock.agentcore].assert_called_once_with(
         neo4j_session,
         boto3_session,
         ["us-west-2"],

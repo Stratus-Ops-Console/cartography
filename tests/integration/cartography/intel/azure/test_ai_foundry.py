@@ -242,6 +242,42 @@ def test_sync_ai_foundry(
         (TRIAGE_AGENT_ID, GPT4O_DEPLOYMENT_ID),
     }
 
+    # Agents link to their tools, and a tool to the connection it uses.
+    assert check_nodes(
+        neo4j_session,
+        "AzureAIFoundryAgentTool",
+        ["id", "type", "name", "server_url"],
+    ) == {
+        (f"{SUPPORT_AGENT_ID}/tools/0", "file_search", None, None),
+        (f"{SUPPORT_AGENT_ID}/tools/1", "mcp", "crm", "https://crm.example.com/mcp"),
+        (f"{SUPPORT_AGENT_ID}/tools/2", "azure_ai_search", None, None),
+    }
+    assert check_rels(
+        neo4j_session,
+        "AzureAIFoundryAgent",
+        "id",
+        "AzureAIFoundryAgentTool",
+        "id",
+        "HAS_TOOL",
+        rel_direction_right=True,
+    ) == {(SUPPORT_AGENT_ID, f"{SUPPORT_AGENT_ID}/tools/{i}") for i in range(3)}
+    assert check_rels(
+        neo4j_session,
+        "AzureAIFoundryAgentTool",
+        "id",
+        "AzureAIFoundryConnection",
+        "id",
+        "USES_CONNECTION",
+        rel_direction_right=True,
+    ) == {
+        (f"{SUPPORT_AGENT_ID}/tools/1", CUSTOM_CONNECTION_ID),
+        (f"{SUPPORT_AGENT_ID}/tools/2", SEARCH_CONNECTION_ID),
+    }
+    # No tool token, header or URL credential is stored anywhere in the graph.
+    stored = neo4j_session.run("MATCH (n) RETURN properties(n) AS p").value("p")
+    assert stored
+    assert "SECRET" not in str(stored)
+
     # Assert containment: account -> projects, account -> deployments.
     assert check_rels(
         neo4j_session,

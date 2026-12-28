@@ -11,8 +11,10 @@ from cartography.client.core.tx import load
 from cartography.graph.job import GraphJob
 from cartography.intel.azure.util.common import extract_identity_principal_ids
 from cartography.intel.azure.util.common import get_resource_group_from_id
+from cartography.intel.common.tool_url import strip_url_secrets
 from cartography.models.azure.ai_foundry.account import AzureAIFoundryAccountSchema
 from cartography.models.azure.ai_foundry.agent import AzureAIFoundryAgentSchema
+from cartography.models.azure.ai_foundry.agent_tool import AzureAIFoundryAgentToolSchema
 from cartography.models.azure.ai_foundry.connection import (
     AzureAIFoundryConnectionSchema,
 )
@@ -260,23 +262,32 @@ def transform_ai_foundry_connections(
     return transformed_connections
 
 
+def _agent_id(project_id: str, agent_name: str) -> str:
+    return f"{project_id}/agents/{agent_name}"
+
+
 @timeit
 def transform_ai_foundry_agents(
     agents: list[dict], project_id: str, account_id: str
 ) -> list[dict]:
-    # azure-ai-projects models serialize to the camelCase wire format.
+    # azure-ai-projects 2.x serializes to a snake_case wire format; earlier
+    # releases used camelCase.
     transformed_agents: list[dict[str, Any]] = []
     for agent in agents:
         latest = (agent.get("versions") or {}).get("latest") or {}
         definition = latest.get("definition") or {}
-        instance_identity = agent.get("instanceIdentity") or {}
-        principal_id = instance_identity.get("principalId")
+        instance_identity = (
+            agent.get("instance_identity") or agent.get("instanceIdentity") or {}
+        )
+        principal_id = instance_identity.get("principal_id") or instance_identity.get(
+            "principalId"
+        )
         model = definition.get("model")
         transformed_agents.append(
             {
                 # Agents are data-plane objects with no ARM id; synthesize a
                 # globally unique one under the project.
-                "id": f"{project_id}/agents/{agent['name']}",
+                "id": _agent_id(project_id, agent["name"]),
                 "agent_guid": agent.get("id"),
                 "name": agent["name"],
                 "state": agent.get("state"),
@@ -290,7 +301,7 @@ def transform_ai_foundry_agents(
                     if isinstance(tool, dict) and tool.get("type")
                 ],
                 "version": latest.get("version"),
-                "created_at": latest.get("createdAt"),
+                "created_at": latest.get("created_at") or latest.get("createdAt"),
                 "identity_principal_ids": [principal_id] if principal_id else [],
                 "project_id": project_id,
                 # Deployments are named per account, so the deployment the
@@ -301,6 +312,127 @@ def transform_ai_foundry_agents(
             }
         )
     return transformed_agents
+
+
+def _find_values(value: Any, key: str) -> list[str]:
+    """Every string stored under `key`, at any depth."""
+    found: list[str] = []
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k == key and isinstance(v, str) and v:
+                found.append(v)
+            else:
+                found.extend(_find_values(v, key))
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(_find_values(item, key))
+    return list(dict.fromkeys(found))
+
+
+def _connection_ids(tool: dict, project_id: str, account_id: str) -> list[str]:
+    """
+    ARM ids a tool's `project_connection_id` can refer to. The field holds either
+    the full ARM id or just the connection's name; a name can belong to the
+    project or to its account, so both are returned and only the one that was
+    synced matches a node.
+    """
+    ids: list[str] = []
+    for ref in _find_values(tool, "project_connection_id"):
+        if ref.startswith("/"):
+            ids.append(ref)
+        else:
+            ids.append(f"{project_id}/connections/{ref}")
+            ids.append(f"{account_id}/connections/{ref}")
+    return ids
+
+
+def _allowed_tools(tool: dict) -> tuple[list[str], bool | None]:
+    """`allowed_tools` is a list of names, or a filter with names / read_only."""
+    allowed = tool.get("allowed_tools")
+    if isinstance(allowed, dict):
+        return list(allowed.get("tool_names") or []), allowed.get("read_only")
+    return list(allowed or []), None
+
+
+def _tool_name(tool: dict) -> str | None:
+    tool_type = tool["type"]
+    detail = tool.get(tool_type)
+    detail = detail if isinstance(detail, dict) else {}
+    function = detail.get("function")
+    function = function if isinstance(function, dict) else {}
+    return (
+        tool.get("server_label")
+        or tool.get("name")
+        or detail.get("name")
+        or function.get("name")
+    )
+
+
+def _tool_server_url(tool: dict) -> str | None:
+    url = tool.get("server_url") or tool.get("base_url")
+    if not url and isinstance(tool.get("openapi"), dict):
+        spec = tool["openapi"].get("spec")
+        servers = spec.get("servers") if isinstance(spec, dict) else None
+        if isinstance(servers, list) and servers and isinstance(servers[0], dict):
+            url = servers[0].get("url")
+    return strip_url_secrets(url)
+
+
+@timeit
+def transform_ai_foundry_agent_tools(
+    agents: list[dict], project_id: str, account_id: str
+) -> list[dict]:
+    # Fields are picked one by one: MCP tools can carry an OAuth token
+    # (`authorization`) and arbitrary request `headers`, which must never be
+    # stored.
+    transformed_tools: list[dict[str, Any]] = []
+    for agent in agents:
+        agent_id = _agent_id(project_id, agent["name"])
+        latest = (agent.get("versions") or {}).get("latest") or {}
+        definition = latest.get("definition") or {}
+        for position, tool in enumerate(definition.get("tools") or []):
+            if not isinstance(tool, dict) or not tool.get("type"):
+                continue
+            allowed_tools, read_only = _allowed_tools(tool)
+            approval = tool.get("require_approval")
+            transformed_tools.append(
+                {
+                    "id": f"{agent_id}/tools/{position}",
+                    "type": tool["type"],
+                    "name": _tool_name(tool),
+                    "server_url": _tool_server_url(tool),
+                    "connector_id": tool.get("connector_id"),
+                    "has_authorization": bool(tool.get("authorization")),
+                    "allowed_tools": allowed_tools,
+                    "read_only_tools": read_only,
+                    "require_approval": (
+                        approval
+                        if approval is None or isinstance(approval, str)
+                        else "custom"
+                    ),
+                    "index_names": _find_values(tool, "index_name"),
+                    "connection_ids": _connection_ids(tool, project_id, account_id),
+                    "agent_id": agent_id,
+                }
+            )
+    return transformed_tools
+
+
+def resolve_tool_connections(tools: list[dict], connections: list[dict]) -> None:
+    """
+    Rewrite each tool's connection ids to the synced connection's own id.
+    ARM ids are case-insensitive and agent definitions are hand-written, so the
+    casing regularly differs from what the management API returns.
+    """
+    known = {c["id"].lower(): c["id"] for c in connections}
+    for tool in tools:
+        tool["connection_ids"] = list(
+            dict.fromkeys(
+                known[ref.lower()]
+                for ref in tool["connection_ids"]
+                if ref.lower() in known
+            )
+        )
 
 
 @timeit
@@ -384,9 +516,28 @@ def load_ai_foundry_agents(
 
 
 @timeit
+def load_ai_foundry_agent_tools(
+    neo4j_session: neo4j.Session,
+    data: list[dict[str, Any]],
+    subscription_id: str,
+    update_tag: int,
+) -> None:
+    load(
+        neo4j_session,
+        AzureAIFoundryAgentToolSchema(),
+        data,
+        lastupdated=update_tag,
+        AZURE_SUBSCRIPTION_ID=subscription_id,
+    )
+
+
+@timeit
 def cleanup(neo4j_session: neo4j.Session, common_job_parameters: dict) -> None:
     # Children first so stale HAS_PROJECT / HAS_DEPLOYMENT / HAS_CONNECTION /
-    # HAS_AGENT edges never dangle.
+    # HAS_AGENT / HAS_TOOL edges never dangle.
+    GraphJob.from_node_schema(
+        AzureAIFoundryAgentToolSchema(), common_job_parameters
+    ).run(neo4j_session)
     GraphJob.from_node_schema(AzureAIFoundryAgentSchema(), common_job_parameters).run(
         neo4j_session
     )
@@ -427,6 +578,7 @@ def sync(
     all_deployments: list[dict[str, Any]] = []
     all_connections: list[dict[str, Any]] = []
     all_agents: list[dict[str, Any]] = []
+    all_agent_tools: list[dict[str, Any]] = []
     for account in accounts:
         account_id = account["id"]
         account_name = account["name"]
@@ -460,6 +612,11 @@ def sync(
                     all_agents.extend(
                         transform_ai_foundry_agents(agents, project["id"], account_id)
                     )
+                    all_agent_tools.extend(
+                        transform_ai_foundry_agent_tools(
+                            agents, project["id"], account_id
+                        )
+                    )
                 else:
                     logger.debug(
                         "Project %s exposes no AI Foundry API endpoint; "
@@ -487,5 +644,9 @@ def sync(
         neo4j_session, all_connections, subscription_id, update_tag
     )
     load_ai_foundry_agents(neo4j_session, all_agents, subscription_id, update_tag)
+    resolve_tool_connections(all_agent_tools, all_connections)
+    load_ai_foundry_agent_tools(
+        neo4j_session, all_agent_tools, subscription_id, update_tag
+    )
 
     cleanup(neo4j_session, common_job_parameters)

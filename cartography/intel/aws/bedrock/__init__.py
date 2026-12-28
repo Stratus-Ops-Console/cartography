@@ -1,7 +1,8 @@
 """
 AWS Bedrock intel module.
 Ingests AWS Bedrock resources including foundation models, custom models,
-agents, knowledge bases, guardrails, and provisioned throughput.
+agents, knowledge bases, guardrails, provisioned throughput, and AgentCore
+gateways and runtimes.
 """
 
 import logging
@@ -16,6 +17,7 @@ from cartography.intel.aws.util.service_regions import (
 from cartography.util import timeit
 
 # Import sync functions from individual modules
+from . import agentcore
 from . import agents
 from . import custom_models
 from . import foundation_models
@@ -150,6 +152,21 @@ def sync(
         neo4j_session,
         boto3_session,
         bedrock_regions,
+        current_aws_account_id,
+        update_tag,
+        common_job_parameters,
+    )
+
+    # Sync AgentCore gateways, their targets, and runtimes
+    agentcore_regions, _ = filter_regions_to_supported_service_regions(
+        boto3_session,
+        agentcore.SERVICE,
+        regions,
+    )
+    agentcore.sync(
+        neo4j_session,
+        boto3_session,
+        agentcore_regions,
         current_aws_account_id,
         update_tag,
         common_job_parameters,

@@ -89,3 +89,14 @@
     related_label: AWSSSMInstanceInformation
     relationship: HAS_INFORMATION
     direction: outgoing
+# Map principals that can call an AgentCore gateway's tools, or a hosted agent or
+# MCP server directly. IAM decides this only where the target's authorizer_type is
+# AWS_IAM; one with a CUSTOM_JWT authorizer is opened by a token instead.
+- target_label: AWSBedrockAgentCoreGateway
+  permissions:
+  - bedrock-agentcore:InvokeGateway
+  relationship_name: CAN_INVOKE
+- target_label: AWSBedrockAgentCoreRuntime
+  permissions:
+  - bedrock-agentcore:InvokeAgentRuntime
+  relationship_name: CAN_INVOKE

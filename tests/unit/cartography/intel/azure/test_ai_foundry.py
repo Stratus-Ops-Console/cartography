@@ -240,6 +240,8 @@ def test_transform_ai_foundry_agent_tools() -> None:
         "has_authorization": True,
         "allowed_tools": ["find_ticket", "close_ticket"],
         "read_only_tools": None,
+        "read_operations": [],
+        "write_operations": [],
         "require_approval": "never",
         "index_names": [],
         "connection_ids": [CUSTOM_CONNECTION_ID],
@@ -279,7 +281,12 @@ def test_transform_ai_foundry_agent_tools_filters_and_other_kinds() -> None:
             "type": "openapi",
             "openapi": {
                 "name": "orders",
-                "spec": {"servers": [{"url": "https://api.example.com/v1?sig=x"}]},
+                "spec": {
+                    "servers": [{"url": "https://api.example.com/v1?sig=x"}],
+                    "paths": {
+                        "/orders": {"get": {"operationId": "list"}, "put": {}},
+                    },
+                },
                 "auth": {
                     "type": "project_connection",
                     "security_scheme": {"project_connection_id": "orders-key"},
@@ -288,6 +295,8 @@ def test_transform_ai_foundry_agent_tools_filters_and_other_kinds() -> None:
         }
     )
     assert openapi["name"] == "orders"
+    assert openapi["read_operations"] == ["list"]
+    assert openapi["write_operations"] == ["PUT /orders"]
     assert openapi["server_url"] == "https://api.example.com/v1"
     assert openapi["connection_ids"] == [
         "/p/connections/orders-key",

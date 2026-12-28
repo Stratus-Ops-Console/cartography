@@ -63,6 +63,17 @@ class AzureAIFoundryAgentToolProperties(CartographyNodeProperties):
             "read-only."
         ),
     )
+    read_operations: PropertyRef = PropertyRef(
+        "read_operations",
+        description="Operations of an OpenAPI tool that only read (GET, HEAD).",
+    )
+    write_operations: PropertyRef = PropertyRef(
+        "write_operations",
+        description=(
+            "Operations of an OpenAPI tool that can change data (POST, PUT, PATCH, "
+            "DELETE)."
+        ),
+    )
     require_approval: PropertyRef = PropertyRef(
         "require_approval",
         description=(

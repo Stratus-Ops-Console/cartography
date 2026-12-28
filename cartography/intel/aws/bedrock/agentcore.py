@@ -15,6 +15,8 @@ from cartography.client.core.tx import load
 from cartography.graph.job import GraphJob
 from cartography.intel.aws.util.botocore_config import create_boto3_client
 from cartography.intel.aws.util.botocore_config import get_botocore_config
+from cartography.intel.common.tool_operations import split_openapi_operations
+from cartography.intel.common.tool_operations import split_smithy_operations
 from cartography.intel.common.tool_url import strip_url_secrets
 from cartography.models.aws.bedrock.agentcore_gateway import (
     AWSBedrockAgentCoreGatewaySchema,
@@ -42,6 +44,12 @@ TARGET_TYPES = {
     "mcpServer": "mcp_server",
     "openApiSchema": "openapi",
     "smithyModel": "smithy",
+}
+
+# Targets made from an API definition, which says what each operation does.
+OPERATION_SPLITTERS = {
+    "openApiSchema": split_openapi_operations,
+    "smithyModel": split_smithy_operations,
 }
 
 
@@ -131,6 +139,14 @@ def transform_gateway_targets(
             kind = next((k for k in TARGET_TYPES if k in mcp), None)
             lambda_config = mcp.get("lambda") or {}
             tools = (lambda_config.get("toolSchema") or {}).get("inlinePayload") or []
+            read_tools: list[str] = []
+            write_tools: list[str] = []
+            if kind in OPERATION_SPLITTERS:
+                # A definition kept in S3 is not fetched: that would need read
+                # access to the bucket's contents.
+                read_tools, write_tools = OPERATION_SPLITTERS[kind](
+                    (mcp[kind] or {}).get("inlinePayload")
+                )
             endpoint = (mcp.get("mcpServer") or {}).get("endpoint")
             runtime = RUNTIME_ARN_RE.search(unquote(endpoint or ""))
             result.append(
@@ -143,7 +159,10 @@ def transform_gateway_targets(
                     "status": target.get("status"),
                     "type": TARGET_TYPES[kind] if kind else None,
                     "endpoint": strip_url_secrets(endpoint),
-                    "tool_names": [tool["name"] for tool in tools if tool.get("name")],
+                    "tool_names": [tool["name"] for tool in tools if tool.get("name")]
+                    or sorted(read_tools + write_tools),
+                    "read_tools": read_tools,
+                    "write_tools": write_tools,
                     "credential_provider_types": [
                         provider["credentialProviderType"]
                         for provider in target.get("credentialProviderConfigurations")
@@ -189,25 +208,27 @@ def transform_agent_runtimes(
                     "containerUri"
                 ),
                 "gateway_arns": [],
+                "called_runtime_arns": [],
                 "Region": region,
             }
         )
     return result
 
 
-def link_runtimes_to_gateways(
+def link_runtimes_to_tools(
     transformed_runtimes: list[dict[str, Any]],
     raw_runtimes: list[dict[str, Any]],
     transformed_gateways: list[dict[str, Any]],
 ) -> None:
     """
-    Set each runtime's `gateway_arns`.
+    Set each runtime's `gateway_arns` and `called_runtime_arns`.
 
-    AWS has no API for "which gateway does this agent call". The gateway's
-    address is configuration of the agent's own code, normally an environment
-    variable, so a runtime is linked to a gateway when a value contains the
-    gateway's id (part of both its URL and its ARN, with a random suffix). The
-    values can hold secrets: they are only compared here, never logged or stored.
+    AWS has no API for "which gateway does this agent call", or which MCP server
+    it calls without one. The address is configuration of the agent's own code,
+    normally an environment variable, so a runtime is linked to a gateway or to
+    another runtime when a value contains its id (part of both its URL and its
+    ARN, with a random suffix). The values can hold secrets: they are only
+    compared here, never logged or stored.
     """
     env_by_arn = {
         runtime["agentRuntimeArn"]: list(
@@ -221,6 +242,13 @@ def link_runtimes_to_gateways(
             gateway["gatewayArn"]
             for gateway in transformed_gateways
             if gateway["gatewayId"] and any(gateway["gatewayId"] in v for v in values)
+        ]
+        runtime["called_runtime_arns"] = [
+            other["agentRuntimeArn"]
+            for other in transformed_runtimes
+            if other is not runtime
+            and other["agentRuntimeId"]
+            and any(other["agentRuntimeId"] in v for v in values)
         ]
 
 
@@ -287,7 +315,7 @@ def sync(
         raw_runtimes.extend(region_runtimes)
 
     # After every region: an agent can call a gateway in another one.
-    link_runtimes_to_gateways(runtimes, raw_runtimes, gateways)
+    link_runtimes_to_tools(runtimes, raw_runtimes, gateways)
     load_agentcore(
         neo4j_session, gateways, runtimes, targets, current_aws_account_id, update_tag
     )

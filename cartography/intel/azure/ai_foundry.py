@@ -11,6 +11,7 @@ from cartography.client.core.tx import load
 from cartography.graph.job import GraphJob
 from cartography.intel.azure.util.common import extract_identity_principal_ids
 from cartography.intel.azure.util.common import get_resource_group_from_id
+from cartography.intel.common.tool_operations import split_openapi_operations
 from cartography.intel.common.tool_url import strip_url_secrets
 from cartography.models.azure.ai_foundry.account import AzureAIFoundryAccountSchema
 from cartography.models.azure.ai_foundry.agent import AzureAIFoundryAgentSchema
@@ -395,6 +396,10 @@ def transform_ai_foundry_agent_tools(
                 continue
             allowed_tools, read_only = _allowed_tools(tool)
             approval = tool.get("require_approval")
+            openapi = tool.get("openapi")
+            read_operations, write_operations = split_openapi_operations(
+                openapi.get("spec") if isinstance(openapi, dict) else None
+            )
             transformed_tools.append(
                 {
                     "id": f"{agent_id}/tools/{position}",
@@ -405,6 +410,8 @@ def transform_ai_foundry_agent_tools(
                     "has_authorization": bool(tool.get("authorization")),
                     "allowed_tools": allowed_tools,
                     "read_only_tools": read_only,
+                    "read_operations": read_operations,
+                    "write_operations": write_operations,
                     "require_approval": (
                         approval
                         if approval is None or isinstance(approval, str)
